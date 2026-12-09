@@ -1,0 +1,58 @@
+name: Restore Ciclo40 web service
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ciclo40-web-recovery
+  cancel-in-progress: false
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Start validated web service when inactive
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USERNAME }}
+          key: ${{ secrets.VPS_SECRET }}
+          timeout: 30s
+          command_timeout: 90s
+          script_stop: true
+          script: |
+            set -eu
+            echo CICLO40_RECOVERY_BEGIN
+            sudo journalctl -u nginx --since '24 hours ago' -n 20 --no-pager | sed -E 's/[A-Za-z0-9_+=\/-]{48,}/[redacted]/g'
+            sudo nginx -t
+            if ! systemctl is-active --quiet nginx; then
+              sudo systemctl start nginx
+            fi
+            systemctl is-active nginx
+            systemctl is-enabled nginx
+            curl --fail --silent --show-error --connect-timeout 3 --max-time 15 --resolve storeinfocus.com:443:127.0.0.1 https://storeinfocus.com/ciclo40/api/auth
+            echo CICLO40_RECOVERY_END
+      - name: Verify external access and protected records
+        run: |
+          python3 -u - <<'PY'
+          import json, time, urllib.request, urllib.error
+          root='https://storeinfocus.com/ciclo40/'
+          for attempt in range(6):
+              try:
+                  with urllib.request.urlopen(root,timeout=10) as r:
+                      assert r.status==200 and 'Ciclo40' in r.read().decode()
+                  with urllib.request.urlopen(root+'api/auth',timeout=10) as r:
+                      state=json.load(r)
+                      assert state['signedIn'] is False
+                      assert state['bootstrapAllowed'] is False
+                  try:
+                      urllib.request.urlopen(root+'api/data',timeout=10)
+                      raise AssertionError('Records must require a session')
+                  except urllib.error.HTTPError as e:
+                      assert e.code==401,e.code
+                  print('Ciclo40 public connection restored; records remain protected.')
+                  break
+              except Exception:
+                  if attempt==5:raise
+                  time.sleep(3)
+          PY
