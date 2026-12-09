@@ -8,9 +8,9 @@ location ^~ /ciclo40/ {
 }
 location = /ciclo40/api/auth {
     include /etc/nginx/snippets/ciclo40-api.conf;
-    proxy_pass https://ciclo40-equipe.estudoscaso3.chatgpt.site/api/auth;
+    proxy_pass https://$ciclo40_backend/api/auth;
 }
 location = /ciclo40/api/data {
     include /etc/nginx/snippets/ciclo40-api.conf;
-    proxy_pass https://ciclo40-equipe.estudoscaso3.chatgpt.site/api/data;
+    proxy_pass https://$ciclo40_backend/api/data;
 }

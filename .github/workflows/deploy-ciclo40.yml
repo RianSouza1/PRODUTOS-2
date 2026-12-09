@@ -78,5 +78,12 @@ jobs:
               raise AssertionError('Records must require a session')
           except urllib.error.HTTPError as error:
               assert error.code == 401, error.code
+          for origin, expected in [('https://storeinfocus.com',401),('https://invalid.example',403)]:
+              request = urllib.request.Request(root + 'api/auth', data=json.dumps({'action':'access','token':'invalid-regression-token'}).encode(), headers={'Content-Type':'application/json','Origin':origin}, method='POST')
+              try:
+                  urllib.request.urlopen(request, timeout=20)
+                  raise AssertionError('Invalid access must be rejected')
+              except urllib.error.HTTPError as error:
+                  assert error.code == expected, error.code
           print('Online login verified; records require an authorized account')
           PY

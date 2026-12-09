@@ -1,4 +1,8 @@
 client_max_body_size 12k;
+# Resolve only when handling an API request; DNS must never block nginx startup.
+resolver __RESOLVERS__ valid=30s ipv6=off;
+resolver_timeout 5s;
+set $ciclo40_backend ciclo40-equipe.estudoscaso3.chatgpt.site;
 proxy_ssl_server_name on;
 proxy_ssl_name ciclo40-equipe.estudoscaso3.chatgpt.site;
 proxy_ssl_verify on;
