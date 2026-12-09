@@ -1,0 +1,47 @@
+name: Diagnose Ciclo40 connection
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Check public connection
+        env:
+          EXPECTED_HOST: ${{ secrets.VPS_HOST }}
+        run: |
+          python3 -u - <<'PY'
+          import socket, os, json, urllib.request, urllib.error
+          def addresses(host):
+              return {v[4][0] for v in socket.getaddrinfo(host,443)}
+          try:
+              print(json.dumps({'domainMatchesDeploymentHost':bool(addresses('storeinfocus.com') & addresses(os.environ['EXPECTED_HOST']))}))
+          except Exception as e:
+              print(json.dumps({'dnsError':type(e).__name__}))
+          for url in ['https://storeinfocus.com/ciclo40/','https://storeinfocus.com/ciclo40/api/auth']:
+              try:
+                  with urllib.request.urlopen(url,timeout=7) as r: print(json.dumps({'url':url,'status':r.status}))
+              except urllib.error.HTTPError as e: print(json.dumps({'url':url,'status':e.code}))
+              except Exception as e: print(json.dumps({'url':url,'error':type(e).__name__}))
+          PY
+      - name: Read web server status
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USERNAME }}
+          key: ${{ secrets.VPS_SECRET }}
+          timeout: 30s
+          command_timeout: 90s
+          script: |
+            echo CICLO40_DIAGNOSTIC_BEGIN
+            systemctl is-active nginx || true
+            sudo nginx -t 2>&1 || true
+            sudo ss -lntp '( sport = :80 or sport = :443 )' || true
+            sudo ufw status numbered || true
+            df -h /
+            test -f /var/www/storeinfocus.com/ciclo40/index.html && echo CICLO40_FILES_PRESENT
+            test -f /etc/nginx/snippets/ciclo40.conf && echo CICLO40_ROUTES_PRESENT
+            curl -sS --connect-timeout 3 --max-time 8 --resolve storeinfocus.com:443:127.0.0.1 -o /dev/null -w 'LOCAL_HTTPS=%{http_code}\n' https://storeinfocus.com/ciclo40/api/auth || true
+            echo CICLO40_DIAGNOSTIC_END
