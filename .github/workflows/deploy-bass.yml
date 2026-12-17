@@ -53,7 +53,13 @@ jobs:
           trap 'rm -f "$ssh_dir/key" "$ssh_dir/known_hosts"' EXIT
           printf '%s\n' "$VPS_SECRET" | tr -d '\r' > "$ssh_dir/key"
           chmod 600 "$ssh_dir/key"
-          ssh-keyscan -T 20 -H "$VPS_HOST" > "$ssh_dir/known_hosts" 2>/dev/null
+          for attempt in 1 2 3 4 5; do
+            ssh-keyscan -T 20 -H "$VPS_HOST" > "$ssh_dir/known_hosts" 2>/dev/null || true
+            [ -s "$ssh_dir/known_hosts" ] && break
+            echo "Server did not answer (attempt $attempt), retrying"
+            sleep 10
+          done
+          [ -s "$ssh_dir/known_hosts" ] || { echo "::error::Server did not answer ssh-keyscan"; exit 1; }
           ssh_options=(-i "$ssh_dir/key" -o BatchMode=yes -o ConnectTimeout=30 -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$ssh_dir/known_hosts")
           remote="$VPS_USERNAME@$VPS_HOST"
           archive="$RUNNER_TEMP/bass-sales.tar.gz"
