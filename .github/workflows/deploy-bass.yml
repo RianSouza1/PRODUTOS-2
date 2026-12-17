@@ -1,0 +1,76 @@
+name: Publish Bass sales pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/deploy-bass.yml'
+      - 'bass-guitar-for-beginners/**'
+      - 'basse-pour-debutants/**'
+      - 'basso-per-principianti/**'
+      - 'e-bass-fuer-anfaenger/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-bass-sales
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GIT_LFS_SKIP_SMUDGE: '1'
+      PAGES: bass-guitar-for-beginners basse-pour-debutants basso-per-principianti e-bass-fuer-anfaenger
+    steps:
+      - name: Checkout sales pages
+        uses: actions/checkout@v4
+        with:
+          lfs: false
+          fetch-depth: 1
+          sparse-checkout: |
+            bass-guitar-for-beginners
+            basse-pour-debutants
+            basso-per-principianti
+            e-bass-fuer-anfaenger
+
+      - name: Publish to storeinfocus.com using SSH
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USERNAME: ${{ secrets.VPS_USERNAME }}
+          VPS_SECRET: ${{ secrets.VPS_SECRET }}
+        run: |
+          set -euo pipefail
+          [[ "$VPS_HOST" =~ ^[a-zA-Z0-9.:-]+$ ]]
+          [[ "$VPS_USERNAME" =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ ]]
+          for page in $PAGES; do test -s "$page/index.html"; test -s "$page/style.css"; done
+          ssh_dir="$(mktemp -d "$RUNNER_TEMP/bass-ssh.XXXXXX")"
+          trap 'rm -f "$ssh_dir/key" "$ssh_dir/known_hosts"' EXIT
+          printf '%s\n' "$VPS_SECRET" | tr -d '\r' > "$ssh_dir/key"
+          chmod 600 "$ssh_dir/key"
+          ssh-keyscan -T 20 -H "$VPS_HOST" > "$ssh_dir/known_hosts" 2>/dev/null
+          ssh_options=(-i "$ssh_dir/key" -o BatchMode=yes -o ConnectTimeout=30 -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$ssh_dir/known_hosts")
+          remote="$VPS_USERNAME@$VPS_HOST"
+          archive="$RUNNER_TEMP/bass-sales.tar.gz"
+          remote_archive="/tmp/bass-sales-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.tar.gz"
+          tar -czf "$archive" $PAGES
+          scp "${ssh_options[@]}" "$archive" "$remote:$remote_archive"
+          ssh "${ssh_options[@]}" "$remote" bash -s -- "$remote_archive" "$VPS_USERNAME" $PAGES <<'REMOTE'
+          set -euo pipefail
+          archive="$1"; owner="$2"; shift 2
+          case "$archive" in /tmp/bass-sales-*.tar.gz) ;; *) exit 1 ;; esac
+          root=/var/www/storeinfocus.com
+          sudo test -d "$root"
+          sudo tar -xzf "$archive" -C "$root" --no-same-owner
+          for page in "$@"; do
+            sudo chown -R "$owner:$(id -gn "$owner")" "$root/$page"
+            sudo find "$root/$page" -type d -exec chmod 755 {} +
+            sudo find "$root/$page" -type f -exec chmod 644 {} +
+          done
+          rm -f "$archive"
+          REMOTE
